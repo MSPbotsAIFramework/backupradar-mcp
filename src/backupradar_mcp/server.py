@@ -121,8 +121,9 @@ def create_mcp_server(settings: Settings) -> FastMCP:
 
     client_factory: Callable[[], BackupRadarClient | None] = lambda: get_client_from_context(settings)
 
-    from .tools import backups
+    from .tools import backups, more
 
     backups.register(mcp, client_factory)
+    more.register(mcp, client_factory)
 
     return mcp
