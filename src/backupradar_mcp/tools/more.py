@@ -5,7 +5,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 from typing import Annotated
 
-from .._json import dump_json_capped
+from .._json import dump_json_capped, error_envelope
 from ..api_client import BackupRadarError
 from ._common import NO_TOKEN
 
@@ -55,10 +55,12 @@ def register(mcp, client_factory, *, check_grant=None):
 
     @read(False)
     async def backupradar_get_backup(
-        backup_id: Annotated[int, Field(gt=0, le=2**63 - 1)],
+        backup_id: Annotated[int, Field(strict=True, ge=1, le=2**53-1)] | Annotated[str, Field(pattern="^[1-9][0-9]{0,18}$")],
         date: Date | None = None,
     ) -> str:
-        """Get one backup by ID and optional date, using fields from the backup list."""
+        """Get one backup by ID and optional date. Send IDs above 9007199254740991 as decimal strings."""
+        if int(backup_id) > 2**63-1:
+            return error_envelope("invalid_argument","ID exceeds signed 64-bit range",False)
         return await get(
             "backupradar_get_backup",
             f"/backups/{backup_id}",
