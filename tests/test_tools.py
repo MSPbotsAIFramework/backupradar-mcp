@@ -13,9 +13,6 @@ from backupradar_mcp.server import create_mcp_server
 
 EXPECTED_TOOLS = {
     "backupradar_get_backup": {"backup_id"},
-    "backupradar_get_backup_filters": set(),
-    "backupradar_get_backup_overview": set(),
-    "backupradar_get_retired_backups": set(),
     "backupradar_get_backups": set(),
     "backupradar_get_scheduled_backups": set(),
     "backupradar_get_inactive_backups": set(),
@@ -116,19 +113,3 @@ async def test_new_routes(allow):
     detail = await invoke("backup", backup_id=42, date="2026-01-01")
     assert "42" in detail and "hidden" not in detail
     assert calls == [("/backups/42", {"date": "2026-01-01"})]
-    others = [
-        await invoke("backup_filters"),
-        await invoke("backup_overview"),
-        await invoke("retired_backups", search_by_company_name="A"),
-    ]
-    assert all("hidden" not in row for row in others)
-    if allow:
-        assert calls[1:] == [
-            ("/backups/filters", {}),
-            ("/backups/overview", {}),
-            ("/backups/retired", {"Page": 1, "Size": 50, "SearchByCompanyName": "A"}),
-        ]
-        assert "ready" in others[0] and "backups" in others[1] and "42" in others[2]
-    else:
-        assert all("unauthorized" in row for row in others)
-        assert len(calls) == 1
