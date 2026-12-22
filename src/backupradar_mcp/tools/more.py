@@ -20,8 +20,19 @@ def scalar_fields(row, names):
     }
 
 
+GATED = (
+    "backupradar_get_backup_overview",
+    "backupradar_get_backup_filters",
+    "backupradar_get_retired_backups",
+)
+
+
 def register(mcp, client_factory, *, check_grant=None):
     def read(explicit=True):
+        if explicit and check_grant is None:
+            # Default off: a grant-gated tool is not registered at all until the
+            # server supplies check_grant (T-725 lead 2026-12-22).
+            return lambda fn: fn
         return mcp.tool(
             annotations=ToolAnnotations(
                 readOnlyHint=True, destructiveHint=False, idempotentHint=True
@@ -38,7 +49,7 @@ def register(mcp, client_factory, *, check_grant=None):
         if client is None:
             return NO_TOKEN
         if name != "backupradar_get_backup" and (
-            check_grant is None or check_grant(client, name) is not True
+            check_grant is None or check_grant(name) is not True
         ):
             return BackupRadarError(403, "Explicit grant required").to_envelope()
         try:
@@ -69,4 +80,98 @@ def register(mcp, client_factory, *, check_grant=None):
                 row,
                 "backupId status daysInStatus isVerified companyName deviceName deviceType jobName methodName backupType",
             ),
+        )
+
+    @read()
+    async def backupradar_get_backup_overview() -> str:
+        """Get tenant backup and policy counts with explicit permission."""
+
+        def project(data):
+            return {
+                k: data[k]
+                for k in (
+                    "backups",
+                    "office365",
+                    "workstations",
+                    "activePolicies",
+                    "inactivePolicies",
+                    "retiredPolicies",
+                )
+                if type(data.get(k)) is int
+            }
+
+        return await get(
+            "backupradar_get_backup_overview", "/backups/overview", {}, project
+        )
+
+    @read()
+    async def backupradar_get_backup_filters() -> str:
+        """Get available backup filter choices with explicit permission."""
+
+        def project(data):
+            return {
+                k: [v for v in data[k] if isinstance(v, str)]
+                for k in (
+                    "deviceTypes",
+                    "companies",
+                    "backupMethods",
+                    "statuses",
+                    "tags",
+                    "policyTypes",
+                )
+                if isinstance(data.get(k), list)
+            }
+
+        return await get(
+            "backupradar_get_backup_filters", "/backups/filters", {}, project
+        )
+
+    @read()
+    async def backupradar_get_retired_backups(
+        page: Annotated[int, Field(ge=1, le=2147483647)] = 1,
+        size: Annotated[int, Field(ge=1, le=1000)] = 50,
+        search_by_company_name: str | None = None,
+        search_by_device_name: str | None = None,
+        search_by_job_name: str | None = None,
+        search_by_backup_method: str | None = None,
+        search_by_email_from: str | None = None,
+        search_by_retire_message: str | None = None,
+        search_by_retired_by: str | None = None,
+        search_by_retired_date_start: datetime | None = None,
+        search_by_retired_date_end: datetime | None = None,
+    ) -> str:
+        """List retired backups with explicit permission, excluding free-text notes and email addresses."""
+        params = {
+            "Page": page,
+            "Size": size,
+            "SearchByCompanyName": search_by_company_name,
+            "SearchByDeviceName": search_by_device_name,
+            "SearchByJobName": search_by_job_name,
+            "SearchByBackupMethod": search_by_backup_method,
+            "SearchByEmailFrom": search_by_email_from,
+            "SearchByRetireMessage": search_by_retire_message,
+            "SearchByRetiredBy": search_by_retired_by,
+            "SearchByRetiredDateStart": search_by_retired_date_start.isoformat()
+            if search_by_retired_date_start
+            else None,
+            "SearchByRetiredDateEnd": search_by_retired_date_end.isoformat()
+            if search_by_retired_date_end
+            else None,
+        }
+
+        def project(data):
+            out = scalar_fields(data, "Total Page PageSize TotalPages")
+            if not isinstance(data.get("Results"), list):
+                raise BackupRadarError(502, "Unexpected backup records")
+            out["Results"] = [
+                scalar_fields(
+                    row,
+                    "backupId RetiredDate lastReceived companyName deviceName jobName methodName backupType",
+                )
+                for row in data["Results"]
+            ]
+            return out
+
+        return await get(
+            "backupradar_get_retired_backups", "/backups/retired", params, project
         )
