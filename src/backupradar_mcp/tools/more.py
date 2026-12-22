@@ -22,6 +22,11 @@ def scalar_fields(row, names):
 
 GATED = (
     "backupradar_get_backup_overview",
+)
+# restricted_read (T-725 verify FAIL, 2026-12-22): filters lists every customer company name plus free-text
+# tags; retired returns company/device/job names and its email/retire-message/retired-by search inputs can
+# infer the hidden emails and notes. Code is kept, but they are not registered in any mode.
+RESTRICTED = (
     "backupradar_get_backup_filters",
     "backupradar_get_retired_backups",
 )
@@ -43,6 +48,10 @@ def register(mcp, client_factory, *, check_grant=None):
                 "requiresExplicitGrant": explicit,
             },
         )
+
+    def restricted_read(fn):
+        # restricted_read class: never registered, kept for a future explicit grant decision
+        return fn
 
     async def get(name, path, params, project):
         client = client_factory()
@@ -104,7 +113,7 @@ def register(mcp, client_factory, *, check_grant=None):
             "backupradar_get_backup_overview", "/backups/overview", {}, project
         )
 
-    @read()
+    @restricted_read
     async def backupradar_get_backup_filters() -> str:
         """Get available backup filter choices with explicit permission."""
 
@@ -126,7 +135,7 @@ def register(mcp, client_factory, *, check_grant=None):
             "backupradar_get_backup_filters", "/backups/filters", {}, project
         )
 
-    @read()
+    @restricted_read
     async def backupradar_get_retired_backups(
         page: Annotated[int, Field(ge=1, le=2147483647)] = 1,
         size: Annotated[int, Field(ge=1, le=1000)] = 50,

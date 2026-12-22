@@ -18,7 +18,9 @@ BEFORE = {
 }
 NEW = set(more.GATED)
 # class != read in the ledger or not implemented: never registered
-NOT_REGISTERED = ["backupradar_get_backup_secret", "backupradar_retire_backups", "backupradar_post_backups"]
+NOT_REGISTERED = [
+    *more.RESTRICTED,
+    "backupradar_get_backup_secret", "backupradar_retire_backups", "backupradar_post_backups"]
 
 
 @pytest.fixture

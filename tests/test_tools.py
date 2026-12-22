@@ -19,8 +19,6 @@ EXPECTED_TOOLS = {
     "backupradar_get_backup_results": {"backup_id"},
     # shipped switched off: in-process list_tools skips the header gate (see test_explicit.py for the wire list)
     "backupradar_get_backup_overview": set(),
-    "backupradar_get_backup_filters": set(),
-    "backupradar_get_retired_backups": set(),
 }
 
 
@@ -117,23 +115,17 @@ async def test_new_routes(allow):
     detail = await invoke("backup", backup_id=42, date="2026-01-01")
     assert "42" in detail and "hidden" not in detail
     assert calls == [("/backups/42", {"date": "2026-01-01"})]
-    gated = {"backupradar_get_backup_filters", "backupradar_get_backup_overview", "backupradar_get_retired_backups"}
+    gated = {"backupradar_get_backup_overview"}
+    restricted = {"backupradar_get_backup_filters", "backupradar_get_retired_backups"}
     listed = {t.name for t in await server.list_tools()}
     if allow:
-        others = [
-            await invoke("backup_filters"),
-            await invoke("backup_overview"),
-            await invoke("retired_backups", search_by_company_name="A"),
-        ]
-        assert all("hidden" not in row for row in others)
+        overview = await invoke("backup_overview")
+        assert "hidden" not in overview and "backups" in overview
         assert gated <= listed
-        assert calls[1:] == [
-            ("/backups/filters", {}),
-            ("/backups/overview", {}),
-            ("/backups/retired", {"Page": 1, "Size": 50, "SearchByCompanyName": "A"}),
-        ]
-        assert "ready" in others[0] and "backups" in others[1] and "42" in others[2]
+        # restricted_read tools are never registered, even with a grant
+        assert not (restricted & listed)
+        assert calls[1:] == [("/backups/overview", {})]
     else:
         # default off: grant-gated tools are not registered without check_grant
-        assert not (gated & listed)
+        assert not ((gated | restricted) & listed)
         assert len(calls) == 1
