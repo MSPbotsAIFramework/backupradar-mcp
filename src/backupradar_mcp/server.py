@@ -108,11 +108,13 @@ def create_mcp_server(settings: Settings) -> FastMCP:
             "(backupradar_get_scheduled_backups), which jobs have gone silent "
             "(backupradar_get_inactive_backups), and the detailed pass/fail history "
             "for one specific backup job (backupradar_get_backup_results, requires "
-            "backup_id). All 4 tools are read-only queries against the Backup Radar "
-            "v2 API; there are no write or delete tools. Typical flow: call "
+            "backup_id). The four tools above are read-only queries against the Backup "
+            "Radar v2 API. Typical flow: call "
             "backupradar_get_backups or backupradar_get_inactive_backups to find "
             "backups of concern, then backupradar_get_backup_results(backup_id=...) "
-            "to drill into one job's history."
+            "to drill into one job's history. Further tools (v3 client health, devices, "
+            "result ingest, retire) exist only when an administrator enables them; they "
+            "call the ScalePad-hosted v3 API and need a key generated in ScalePad."
         ),
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         stateless_http=True,
@@ -121,10 +123,11 @@ def create_mcp_server(settings: Settings) -> FastMCP:
 
     client_factory: Callable[[], BackupRadarClient | None] = lambda: get_client_from_context(settings)
 
-    from .tools import backups, explicit, more
+    from .tools import backups, explicit, more, v3
 
     backups.register(mcp, client_factory)
-    more.register(mcp, client_factory, check_grant=explicit.opened)
-    explicit.install(mcp, more.GATED)
+    more.register(mcp, client_factory)
+    v3.register(mcp, client_factory)
+    explicit.install(mcp, more.GATED + v3.GATED)
 
     return mcp
