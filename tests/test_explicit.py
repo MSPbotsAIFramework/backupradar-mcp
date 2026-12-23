@@ -91,3 +91,15 @@ def test_the_header_does_not_open_writes_or_secrets(rpc, name):
     assert name not in tools(rpc("tools/list", headers=OPEN))
     assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
     assert not rpc.sent
+
+
+def test_new_tool_is_marked_untested_and_read_only(rpc):
+    after = tools(rpc("tools/list", headers=OPEN))
+    for name in NEW:
+        assert "[not yet tested with a live account]" in after[name]["description"]
+        assert after[name]["annotations"]["readOnlyHint"] is True
+
+
+def test_no_write_or_execute_route_exists(rpc):
+    listed = set(tools(rpc("tools/list", headers=OPEN)))
+    assert not {n for n in listed if any(w in n for w in ("create", "update", "delete", "execute", "post"))}

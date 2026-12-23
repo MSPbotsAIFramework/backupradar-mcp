@@ -93,7 +93,7 @@ def register(mcp, client_factory, *, check_grant=None):
 
     @read()
     async def backupradar_get_backup_overview() -> str:
-        """Get tenant backup and policy counts with explicit permission."""
+        """Get tenant backup and policy counts. Read-only. [not yet tested with a live account]"""
 
         def project(data):
             return {
