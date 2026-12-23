@@ -17,6 +17,8 @@ EXPECTED_TOOLS = {
     "backupradar_get_scheduled_backups": set(),
     "backupradar_get_inactive_backups": set(),
     "backupradar_get_backup_results": {"backup_id"},
+    # shipped switched off: in-process list_tools skips the header gate (see test_explicit.py for the wire list)
+    "backupradar_get_backup_overview": set(),
 }
 
 
@@ -96,7 +98,7 @@ async def test_new_routes(allow):
     more.register(
         server,
         lambda: client,
-        check_grant=(lambda c, n: c is client) if allow else None,
+        check_grant=(lambda n: True) if allow else None,
     )
     for tool in await server.list_tools():
         assert tool.meta["requiresExplicitGrant"] == (
@@ -113,3 +115,17 @@ async def test_new_routes(allow):
     detail = await invoke("backup", backup_id=42, date="2026-01-01")
     assert "42" in detail and "hidden" not in detail
     assert calls == [("/backups/42", {"date": "2026-01-01"})]
+    gated = {"backupradar_get_backup_overview"}
+    restricted = {"backupradar_get_backup_filters", "backupradar_get_retired_backups"}
+    listed = {t.name for t in await server.list_tools()}
+    if allow:
+        overview = await invoke("backup_overview")
+        assert "hidden" not in overview and "backups" in overview
+        assert gated <= listed
+        # restricted_read tools are never registered, even with a grant
+        assert not (restricted & listed)
+        assert calls[1:] == [("/backups/overview", {})]
+    else:
+        # default off: grant-gated tools are not registered without check_grant
+        assert not ((gated | restricted) & listed)
+        assert len(calls) == 1
