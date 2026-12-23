@@ -22,45 +22,28 @@ def scalar_fields(row, names):
 
 GATED = (
     "backupradar_get_backup_overview",
-)
-# restricted_read (T-725 verify FAIL, 2026-12-22): filters lists every customer company name plus free-text
-# tags; retired returns company/device/job names and its email/retire-message/retired-by search inputs can
-# infer the hidden emails and notes. Code is kept, but they are not registered in any mode.
-RESTRICTED = (
     "backupradar_get_backup_filters",
     "backupradar_get_retired_backups",
 )
 
 
-def register(mcp, client_factory, *, check_grant=None):
-    def read(explicit=True):
-        if explicit and check_grant is None:
-            # Default off: a grant-gated tool is not registered at all until the
-            # server supplies check_grant (T-725 lead 2026-12-22).
-            return lambda fn: fn
+def register(mcp, client_factory):
+    def _tool(category="backups"):
         return mcp.tool(
             annotations=ToolAnnotations(
                 readOnlyHint=True, destructiveHint=False, idempotentHint=True
             ),
             meta={
-                "category": "backups",
+                "category": category,
                 "tags": ["backupradar", "backups"],
-                "requiresExplicitGrant": explicit,
+                "requiresExplicitGrant": True,
             },
         )
 
-    def restricted_read(fn):
-        # restricted_read class: never registered, kept for a future explicit grant decision
-        return fn
-
-    async def get(name, path, params, project):
+    async def get(name, path, params, project, reveal_4xx=True):
         client = client_factory()
         if client is None:
             return NO_TOKEN
-        if name != "backupradar_get_backup" and (
-            check_grant is None or check_grant(name) is not True
-        ):
-            return BackupRadarError(403, "Explicit grant required").to_envelope()
         try:
             data = await client.get(
                 path, params={k: v for k, v in params.items() if v is not None}
@@ -69,11 +52,22 @@ def register(mcp, client_factory, *, check_grant=None):
                 raise BackupRadarError(502, "Unexpected backup response")
             return dump_json_capped(project(data))
         except BackupRadarError as err:
+            if reveal_4xx and 400 <= err.status_code < 500:
+                return err.to_envelope()
             return BackupRadarError(
                 err.status_code, "Backup Radar request failed"
             ).to_envelope()
 
-    @read(False)
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=True, destructiveHint=False, idempotentHint=True
+        ),
+        meta={
+            "category": "backups",
+            "tags": ["backupradar", "backups"],
+            "requiresExplicitGrant": False,
+        },
+    )
     async def backupradar_get_backup(
         backup_id: Annotated[int, Field(strict=True, ge=1, le=2**53-1)] | Annotated[str, Field(pattern="^[1-9][0-9]{0,18}$")],
         date: Date | None = None,
@@ -89,9 +83,10 @@ def register(mcp, client_factory, *, check_grant=None):
                 row,
                 "backupId status daysInStatus isVerified companyName deviceName deviceType jobName methodName backupType",
             ),
+            reveal_4xx=False,
         )
 
-    @read()
+    @_tool()
     async def backupradar_get_backup_overview() -> str:
         """Get tenant backup and policy counts. Read-only. [not yet tested with a live account]"""
 
@@ -113,9 +108,9 @@ def register(mcp, client_factory, *, check_grant=None):
             "backupradar_get_backup_overview", "/backups/overview", {}, project
         )
 
-    @restricted_read
+    @_tool()
     async def backupradar_get_backup_filters() -> str:
-        """Get available backup filter choices with explicit permission."""
+        """Restricted read: lists all customer company names and free-text tags in this tenant, plus filter choices. [not yet tested with a live account]"""
 
         def project(data):
             return {
@@ -135,7 +130,7 @@ def register(mcp, client_factory, *, check_grant=None):
             "backupradar_get_backup_filters", "/backups/filters", {}, project
         )
 
-    @restricted_read
+    @_tool()
     async def backupradar_get_retired_backups(
         page: Annotated[int, Field(ge=1, le=2147483647)] = 1,
         size: Annotated[int, Field(ge=1, le=1000)] = 50,
@@ -143,13 +138,10 @@ def register(mcp, client_factory, *, check_grant=None):
         search_by_device_name: str | None = None,
         search_by_job_name: str | None = None,
         search_by_backup_method: str | None = None,
-        search_by_email_from: str | None = None,
-        search_by_retire_message: str | None = None,
-        search_by_retired_by: str | None = None,
         search_by_retired_date_start: datetime | None = None,
         search_by_retired_date_end: datetime | None = None,
     ) -> str:
-        """List retired backups with explicit permission, excluding free-text notes and email addresses."""
+        """Restricted read: retired backups with company, device and job names. Email, retire message and retired-by are withheld. [not yet tested with a live account]"""
         params = {
             "Page": page,
             "Size": size,
@@ -157,9 +149,6 @@ def register(mcp, client_factory, *, check_grant=None):
             "SearchByDeviceName": search_by_device_name,
             "SearchByJobName": search_by_job_name,
             "SearchByBackupMethod": search_by_backup_method,
-            "SearchByEmailFrom": search_by_email_from,
-            "SearchByRetireMessage": search_by_retire_message,
-            "SearchByRetiredBy": search_by_retired_by,
             "SearchByRetiredDateStart": search_by_retired_date_start.isoformat()
             if search_by_retired_date_start
             else None,

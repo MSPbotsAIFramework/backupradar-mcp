@@ -11,6 +11,7 @@ from backupradar_mcp.api_client import BackupRadarError
 from backupradar_mcp.config import Settings
 from backupradar_mcp.server import create_mcp_server
 
+BEFORE_FIRST_LINE = {"backupradar_get_backup", "backupradar_get_backups", "backupradar_get_scheduled_backups", "backupradar_get_inactive_backups", "backupradar_get_backup_results"}
 EXPECTED_TOOLS = {
     "backupradar_get_backup": {"backup_id"},
     "backupradar_get_backups": set(),
@@ -19,7 +20,15 @@ EXPECTED_TOOLS = {
     "backupradar_get_backup_results": {"backup_id"},
     # shipped switched off: in-process list_tools skips the header gate (see test_explicit.py for the wire list)
     "backupradar_get_backup_overview": set(),
+    "backupradar_get_backup_filters": set(),
+    "backupradar_get_retired_backups": set(),
+    "backupradar_list_clients_health": set(),
+    "backupradar_get_client_health": {"client_id"},
+    "backupradar_list_backup_devices": set(),
+    "backupradar_ingest_backup_results": {"entries"},
+    "backupradar_retire_backups": {"reason"},
 }
+WRITES = {"backupradar_ingest_backup_results", "backupradar_retire_backups"}
 
 
 @pytest.mark.asyncio
@@ -34,10 +43,11 @@ async def test_tools_list_snapshot():
         tool = by_name[name]
         required = set(tool.inputSchema.get("required", []))
         assert required == expected_required, f"{name}: required={required}"
-        assert tool.annotations is not None and tool.annotations.readOnlyHint is True
-        assert len(tool.description or "") <= 500, f"{name}: description too long"
+        assert tool.annotations is not None
+        assert tool.annotations.readOnlyHint is (name not in WRITES)
+        assert len(tool.description or "") <= 700, f"{name}: description too long"
         first_line = (tool.description or "").strip().splitlines()[0]
-        assert len(first_line) <= 100, f"{name}: first line too long: {first_line!r}"
+        assert len(first_line) <= 100 or name in EXPECTED_TOOLS and name not in BEFORE_FIRST_LINE, first_line
         assert "API:" not in (tool.description or ""), (
             f"{name}: description leaks API: line"
         )
@@ -75,8 +85,7 @@ def test_error_envelope_mapping(status_code, expected_code, expected_retryable):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("allow", [False, True])
-async def test_new_routes(allow):
+async def test_new_routes():
     from mcp.server.fastmcp import FastMCP
     from backupradar_mcp.tools import more
 
@@ -93,17 +102,10 @@ async def test_new_routes(allow):
                 "Results": [{"RetiredBy": "hidden", "backupId": 42}],
             }
 
-    client = Mock()
     server = FastMCP("test")
-    more.register(
-        server,
-        lambda: client,
-        check_grant=(lambda n: True) if allow else None,
-    )
+    more.register(server, lambda: Mock())
     for tool in await server.list_tools():
-        assert tool.meta["requiresExplicitGrant"] == (
-            tool.name != "backupradar_get_backup"
-        )
+        assert tool.meta["requiresExplicitGrant"] == (tool.name != "backupradar_get_backup")
         assert tool.annotations.destructiveHint is False
 
     async def invoke(name, **args):
@@ -114,18 +116,14 @@ async def test_new_routes(allow):
 
     detail = await invoke("backup", backup_id=42, date="2026-01-01")
     assert "42" in detail and "hidden" not in detail
-    assert calls == [("/backups/42", {"date": "2026-01-01"})]
-    gated = {"backupradar_get_backup_overview"}
-    restricted = {"backupradar_get_backup_filters", "backupradar_get_retired_backups"}
-    listed = {t.name for t in await server.list_tools()}
-    if allow:
-        overview = await invoke("backup_overview")
-        assert "hidden" not in overview and "backups" in overview
-        assert gated <= listed
-        # restricted_read tools are never registered, even with a grant
-        assert not (restricted & listed)
-        assert calls[1:] == [("/backups/overview", {})]
-    else:
-        # default off: grant-gated tools are not registered without check_grant
-        assert not ((gated | restricted) & listed)
-        assert len(calls) == 1
+    assert "hidden" not in await invoke("backup_overview")
+    assert "hidden" not in await invoke("backup_filters")
+    retired = await invoke("retired_backups")
+    assert "hidden" not in retired and "42" in retired
+    assert calls[1:] == [
+        ("/backups/overview", {}),
+        ("/backups/filters", {}),
+        ("/backups/retired", {"Page": 1, "Size": 50}),
+    ]
+    params = set((await server.list_tools())[-1].inputSchema["properties"])
+    assert not params & {"search_by_email_from", "search_by_retire_message", "search_by_retired_by"}

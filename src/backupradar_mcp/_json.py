@@ -15,7 +15,14 @@ def _compact(data: Any) -> str:
     return json.dumps(data, separators=(",", ":"), ensure_ascii=False)
 
 
-def dump_json_capped(data: Any, max_chars: int = MAX_CHARS) -> str:
+TRUNCATION_HINT = (
+    "Only the first rows fit in one response and the rest were cut. "
+    "Repeat the call with a smaller size so the page fits, then fetch the following pages "
+    "(page=2, 3, ...) or narrow the filters."
+)
+
+
+def dump_json_capped(data: Any, max_chars: int = MAX_CHARS, hint: str = TRUNCATION_HINT) -> str:
     """Serialize data compactly, truncating the largest list field (or the
     top-level list) if the result would exceed max_chars, rather than ever
     returning an unbounded blob.
@@ -40,6 +47,7 @@ def dump_json_capped(data: Any, max_chars: int = MAX_CHARS) -> str:
                 candidate["truncated"] = True
                 candidate["truncated_field"] = key
                 candidate["original_count"] = len(items)
+                candidate["next_page_hint"] = hint
                 if len(_compact(candidate)) <= max_chars:
                     lo = mid
                 else:
@@ -49,6 +57,7 @@ def dump_json_capped(data: Any, max_chars: int = MAX_CHARS) -> str:
             candidate["truncated"] = True
             candidate["truncated_field"] = key
             candidate["original_count"] = len(items)
+            candidate["next_page_hint"] = hint
             return _compact(candidate)
 
     # Not list-shaped and still too big — return a short notice instead of
@@ -65,12 +74,14 @@ def _truncate_list(items: list, max_chars: int, wrap_key: str) -> str:
     lo, hi = 0, len(items)
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        candidate = {wrap_key: items[:mid], "truncated": True, "original_count": len(items)}
+        candidate = {wrap_key: items[:mid], "truncated": True, "original_count": len(items), "next_page_hint": TRUNCATION_HINT}
         if len(_compact(candidate)) <= max_chars:
             lo = mid
         else:
             hi = mid - 1
-    return _compact({wrap_key: items[:lo], "truncated": True, "original_count": len(items)})
+    return _compact(
+        {wrap_key: items[:lo], "truncated": True, "original_count": len(items), "next_page_hint": TRUNCATION_HINT}
+    )
 
 
 def error_envelope(code: str, message: str, retryable: bool) -> str:

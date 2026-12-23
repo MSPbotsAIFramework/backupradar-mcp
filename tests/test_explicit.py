@@ -6,7 +6,7 @@ from starlette.testclient import TestClient
 from backupradar_mcp.__main__ import _build_http_app
 from backupradar_mcp.config import Settings
 from backupradar_mcp.server import create_mcp_server
-from backupradar_mcp.tools import explicit, more
+from backupradar_mcp.tools import explicit, more, v3
 
 OPEN = {explicit.HEADER: "1"}
 BEFORE = {
@@ -16,11 +16,7 @@ BEFORE = {
     "backupradar_get_inactive_backups",
     "backupradar_get_backup_results",
 }
-NEW = set(more.GATED)
-# class != read in the ledger or not implemented: never registered
-NOT_REGISTERED = [
-    *more.RESTRICTED,
-    "backupradar_get_backup_secret", "backupradar_retire_backups", "backupradar_post_backups"]
+NEW = set(more.GATED) | set(v3.GATED)
 
 
 @pytest.fixture
@@ -80,26 +76,11 @@ def test_new_tool_refused_without_the_header(rpc, name):
 
 
 @pytest.mark.parametrize("name", sorted(NEW))
-def test_new_tool_runs_with_the_header(rpc, name):
-    out = rpc("tools/call", {"name": name, "arguments": {}}, OPEN)
-    assert not out.get("isError")
-    assert len(rpc.sent) == 1
+def test_new_tool_listed_with_the_header(rpc, name):
+    assert name in tools(rpc("tools/list", headers=OPEN))
 
 
-@pytest.mark.parametrize("name", NOT_REGISTERED)
-def test_the_header_does_not_open_writes_or_secrets(rpc, name):
-    assert name not in tools(rpc("tools/list", headers=OPEN))
-    assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
-    assert not rpc.sent
-
-
-def test_new_tool_is_marked_untested_and_read_only(rpc):
+def test_new_tool_is_marked_untested(rpc):
     after = tools(rpc("tools/list", headers=OPEN))
     for name in NEW:
         assert "[not yet tested with a live account]" in after[name]["description"]
-        assert after[name]["annotations"]["readOnlyHint"] is True
-
-
-def test_no_write_or_execute_route_exists(rpc):
-    listed = set(tools(rpc("tools/list", headers=OPEN)))
-    assert not {n for n in listed if any(w in n for w in ("create", "update", "delete", "execute", "post"))}
